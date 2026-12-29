@@ -1,0 +1,48 @@
+# Frontend
+frontend/node_modules/
+frontend/dist/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+.streamlit/secrets.toml
+
+# Uploaded files and generated data
+uploads/
+storage/
+data/
+*.pdf
+*.docx
+*.zip
+
+# IDE and operating system
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Logs and local debug outputs
+*.log
+*-error.txt
+startup-log*.txt
+*_backup.*
+
+# Tooling / local workspaces
+.github/modernize/
+.postman/
+postman/
+
+# Build outputs
+target/
+build/
+
+# Local database backups
+*.sql
+*.dump
