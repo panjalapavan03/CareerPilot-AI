@@ -22,8 +22,10 @@ import {
   Play,
 } from "lucide-react";
 
-const API = "/api/v1";
-const AI_API = "/ai-api/api/v1";
+const apiOrigin = (import.meta.env.VITE_API_ORIGIN || "").replace(/\/+$/, "");
+const aiOrigin = (import.meta.env.VITE_AI_ORIGIN || "/ai-api").replace(/\/+$/, "");
+const API = `${apiOrigin}/api/v1`;
+const AI_API = `${aiOrigin}/api/v1`;
 
 function buildJobPlatformLinks(role, company, location) {
   const cleanRole = (role || "Software Developer").trim();
@@ -327,7 +329,7 @@ export default function App() {
       { jobDescription: jdText || "" },
       {
         headers: authHeaders,
-        timeout: 70000,
+        timeout: 180000,
       }
     );
     setAnalysis(analysisResponse.data);
@@ -402,7 +404,7 @@ export default function App() {
             ...authHeaders,
             "Content-Type": "multipart/form-data",
           },
-          timeout: 30000,
+          timeout: 180000,
         }
       );
 

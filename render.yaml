@@ -1,0 +1,82 @@
+services:
+  - type: web
+    name: careerpilot-ai-nlp
+    runtime: python
+    region: singapore
+    plan: free
+    rootDir: ai-service
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.10
+      - key: CORS_ALLOWED_ORIGINS
+        value: "*"
+
+  - type: web
+    name: careerpilot-ai-api
+    runtime: docker
+    region: singapore
+    plan: free
+    rootDir: backend/careerpilot-api
+    dockerfilePath: Dockerfile
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: DB_HOST
+        fromDatabase:
+          name: careerpilot-ai-db
+          property: host
+      - key: DB_PORT
+        fromDatabase:
+          name: careerpilot-ai-db
+          property: port
+      - key: DB_NAME
+        fromDatabase:
+          name: careerpilot-ai-db
+          property: database
+      - key: DB_USERNAME
+        fromDatabase:
+          name: careerpilot-ai-db
+          property: user
+      - key: DB_PASSWORD
+        fromDatabase:
+          name: careerpilot-ai-db
+          property: password
+      - key: JWT_SECRET
+        generateValue: true
+      - key: APP_AI_SERVICE_URL
+        fromService:
+          type: web
+          name: careerpilot-ai-nlp
+          envVarKey: RENDER_EXTERNAL_URL
+      - key: CORS_ALLOWED_ORIGINS
+        value: "*"
+      - key: JAVA_TOOL_OPTIONS
+        value: "-XX:MaxRAMPercentage=60.0 -XX:+UseSerialGC"
+
+  - type: web
+    name: careerpilot-ai-frontend
+    runtime: static
+    rootDir: frontend
+    buildCommand: npm ci && npm run build
+    staticPublishPath: dist
+    envVars:
+      - key: VITE_API_ORIGIN
+        fromService:
+          type: web
+          name: careerpilot-ai-api
+          envVarKey: RENDER_EXTERNAL_URL
+      - key: VITE_AI_ORIGIN
+        fromService:
+          type: web
+          name: careerpilot-ai-nlp
+          envVarKey: RENDER_EXTERNAL_URL
+
+databases:
+  - name: careerpilot-ai-db
+    region: singapore
+    plan: free
+    databaseName: careerpilot_db
+    user: careerpilot_user
+    ipAllowList: []

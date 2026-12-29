@@ -1,10 +1,12 @@
 import math
+import os
 import re
 from collections import Counter
 from io import BytesIO
 
 from docx import Document
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from pypdf import PdfReader
 
@@ -12,6 +14,18 @@ app = FastAPI(
     title="CareerPilot AI Service",
     description="AI-powered resume analysis and job description matching service",
     version="3.0.0",
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        origin.strip()
+        for origin in os.getenv("CORS_ALLOWED_ORIGINS", "*").split(",")
+        if origin.strip()
+    ],
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 
 TECHNICAL_SKILLS = [

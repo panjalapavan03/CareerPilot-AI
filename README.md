@@ -68,12 +68,15 @@ Open **http://localhost:5173**, sign up as a candidate, upload a resume, paste a
 
 ---
 
-## Live Deployment Checklist (For Resume Link)
+## Free Preview Deployment
 
-To get a permanent, fast live link for your resume:
-1. **Frontend (`frontend/`)** → Deploy on **Vercel** (build command: `npm run build`, output: `dist`).
-2. **Backend (`backend/careerpilot-api/`)** → Deploy on **Render** or **Railway** with a managed **PostgreSQL** database and env vars (`DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET`, `APP_AI_SERVICE_URL`).
-3. **AI Service (`ai-service/`)** → Deploy on **Render** or **Railway** (start command: `uvicorn main:app --host 0.0.0.0 --port $PORT`).
+The root `render.yaml` defines a Render Blueprint for the static frontend, Spring Boot API, FastAPI AI service, and PostgreSQL database.
+
+1. Push the repository to GitHub and sign in to [Render](https://dashboard.render.com/).
+2. Select **New** → **Blueprint**, connect this repository, and apply the `render.yaml` configuration.
+3. Wait for the frontend, API, AI service, and database to finish deploying. Use the frontend's `onrender.com` URL as the demo link.
+
+This free configuration is for preview use, not dependable long-term hosting. Render free web services sleep after 15 minutes without traffic and can take about a minute to wake. Free PostgreSQL expires after 30 days, and uploaded resume files on a free service's local disk are not persistent across restarts or redeploys. Do not upload sensitive real resumes to this preview. See [Render's free service limits](https://render.com/docs/free).
 
 ---
 
