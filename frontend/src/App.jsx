@@ -87,11 +87,42 @@ export default function App() {
   }
 
   useEffect(() => {
-    if (token && user) {
-      fetchMyResumes(token);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [token]);
+    if (!token || !user) return;
+    let cancelled = false;
+
+    apiClient
+      .get("/candidate/resumes", {
+        headers: authHeaders(token),
+      })
+      .then((response) => {
+        if (cancelled) return;
+        const list = Array.isArray(response.data) ? response.data : [];
+        setSavedResumes(list);
+        if (list.length > 0) {
+          setLastResumeId((prev) => prev || list[0].resumeId);
+        }
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        if (err.response?.status === 401) {
+          localStorage.removeItem("careerpilot_token");
+          localStorage.removeItem("careerpilot_user");
+          setToken("");
+          setUser(null);
+          setAnalysis(null);
+          setSavedResumes([]);
+          setLastResumeId(null);
+          setJobDescription("");
+          setActiveTab("dashboard");
+          setMessage("");
+          setError("");
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [token, user]);
 
   async function handleLogin(event) {
     event.preventDefault();
