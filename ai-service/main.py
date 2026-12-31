@@ -1,3 +1,4 @@
+import hmac
 import math
 import os
 import re
@@ -5,44 +6,144 @@ from collections import Counter
 from io import BytesIO
 
 from docx import Document
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
+from pydantic import BaseModel, Field
 from pypdf import PdfReader
 
 app = FastAPI(
     title="CareerPilot AI Service",
-    description="AI-powered resume analysis and job description matching service",
-    version="3.0.0",
+    description="Resume analysis, JD matching, and rule-based coaching microservice (internal API)",
+    version="3.1.0",
 )
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=[
-        origin.strip()
-        for origin in os.getenv("CORS_ALLOWED_ORIGINS", "*").split(",")
-        if origin.strip()
-    ],
-    allow_credentials=False,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+AI_SERVICE_API_KEY_HEADER = "x-ai-service-key"
 
+
+def verify_api_key(x_ai_service_key: str | None = Header(default=None)):
+    expected = os.getenv("AI_SERVICE_API_KEY", "").strip()
+    if not expected:
+        raise HTTPException(
+            status_code=503,
+            detail="AI service is not configured. Please contact the administrator.",
+        )
+    if not x_ai_service_key or not hmac.compare_digest(x_ai_service_key, expected):
+        raise HTTPException(
+            status_code=401,
+            detail="Unauthorized request to AI service.",
+        )
+
+
+# Unambiguous technical skills (safe with boundary checks)
 TECHNICAL_SKILLS = [
-    "python", "java", "javascript", "typescript", "c++", "c#", "go", "golang",
-    "rust", "php", "ruby", "kotlin", "swift", "r",
-    "html", "css", "tailwind", "bootstrap", "react", "next.js", "angular", "vue",
-    "node.js", "express", "spring", "spring boot", "hibernate", "jpa",
-    "fastapi", "django", "flask", "rest api", "graphql", "microservices",
-    "sql", "mysql", "postgresql", "mongodb", "redis", "oracle", "sqlite",
-    "machine learning", "deep learning", "artificial intelligence", "nlp",
-    "natural language processing", "tensorflow", "pytorch", "scikit-learn",
-    "pandas", "numpy", "data analysis", "data science",
-    "git", "github", "docker", "kubernetes", "ci/cd", "jenkins", "linux",
-    "aws", "azure", "gcp", "google cloud", "firebase",
-    "power bi", "tableau", "excel", "agile", "scrum", "jira",
+    "python", "java", "javascript", "typescript", "c++", "c#", "golang",
+    "rust", "php", "ruby", "kotlin", "html", "css", "tailwind", "bootstrap",
+    "react", "next.js", "angular", "vue", "node.js", "spring boot",
+    "hibernate", "jpa", "fastapi", "django", "flask", "rest api", "graphql",
+    "microservices", "sql", "mysql", "postgresql", "mongodb", "redis",
+    "oracle", "sqlite", "machine learning", "deep learning",
+    "artificial intelligence", "nlp", "natural language processing",
+    "tensorflow", "pytorch", "scikit-learn", "pandas", "numpy",
+    "data analysis", "data science", "git", "github", "docker", "kubernetes",
+    "ci/cd", "jenkins", "linux", "aws", "azure", "gcp", "google cloud",
+    "firebase", "power bi", "tableau", "agile", "scrum", "jira",
     "junit", "pytest", "selenium", "postman",
 ]
+
+# Skill aliases mapped to their canonical name
+SKILL_ALIASES = {
+    "js": "javascript",
+    "ecmascript": "javascript",
+    "es6": "javascript",
+    "ts": "typescript",
+    "postgres": "postgresql",
+    "psql": "postgresql",
+    "sklearn": "scikit-learn",
+    "scikit learn": "scikit-learn",
+    "k8s": "kubernetes",
+    "reactjs": "react",
+    "react.js": "react",
+    "nextjs": "next.js",
+    "vuejs": "vue",
+    "vue.js": "vue",
+    "angularjs": "angular",
+    "angular.js": "angular",
+    "nodejs": "node.js",
+    "node js": "node.js",
+    "expressjs": "express",
+    "express.js": "express",
+    "springboot": "spring boot",
+    "spring-boot": "spring boot",
+    "golang": "go",
+    "go language": "go",
+    "go lang": "go",
+    "mongo": "mongodb",
+    "cicd": "ci/cd",
+    "ci / cd": "ci/cd",
+    "rest apis": "rest api",
+    "restful api": "rest api",
+    "restful apis": "rest api",
+    "google cloud platform": "gcp",
+    "amazon web services": "aws",
+    "microsoft azure": "azure",
+    "ms excel": "excel",
+    "microsoft excel": "excel",
+    "powerbi": "power bi",
+    "html5": "html",
+    "css3": "css",
+    "tailwindcss": "tailwind",
+    "tailwind css": "tailwind",
+    "r programming": "r",
+    "r language": "r",
+    "rstudio": "r",
+    "r studio": "r",
+    "spring framework": "spring",
+    "spring security": "spring",
+    "spring mvc": "spring",
+    "spring data": "spring",
+    "swiftui": "swift",
+}
+
+# Skills that collide with common English words.
+# They are matched ONLY via explicit aliases above or in clear technical list context.
+AMBIGUOUS_LIST_SKILLS = {
+    "go": r"\bGo\b",
+    "r": r"(?<!&)\bR\b(?!\s*&)",
+    "express": r"\bExpress\b",
+    "excel": r"\bExcel\b",
+    "spring": r"\bSpring\b",
+    "swift": r"\bSwift\b",
+}
+
+# Pattern that indicates a token appears inside a delimited list (e.g., "Python, Go, SQL" or "Skills: R / SQL")
+TECH_LIST_NEIGHBOR = r"(?:[,/|•;]|\band\b)"
+
+SECTION_HEADINGS = {
+    "Skills": {
+        "skills", "technical skills", "core competencies", "key skills",
+        "skill set", "skills & tools", "tools & technologies", "technologies",
+        "technical stack", "tech stack", "programming languages",
+    },
+    "Education": {
+        "education", "academic background", "academic qualifications",
+        "educational qualifications", "qualification", "qualifications",
+        "education & training", "academics",
+    },
+    "Experience": {
+        "experience", "work experience", "professional experience",
+        "employment history", "work history", "internship", "internships",
+        "relevant experience", "industry experience",
+    },
+    "Projects": {
+        "projects", "project experience", "academic projects",
+        "personal projects", "key projects", "selected projects",
+        "technical projects",
+    },
+    "Certifications": {
+        "certifications", "certificates", "licenses & certifications",
+        "certifications & courses", "awards & certifications",
+        "certifications & training", "professional certifications",
+    },
+}
 
 STOPWORDS = {
     "a", "an", "the", "and", "or", "but", "if", "then", "else", "for", "of", "to",
@@ -61,14 +162,143 @@ STOPWORDS = {
 }
 
 
-def extract_skills(text_lower: str) -> list[str]:
-    found = []
+def _has_exact_token(text: str, term: str, flags: int = re.IGNORECASE) -> bool:
+    """Match a skill term with strict boundaries so 'java' never matches 'javascript'."""
+    pattern = r"(?<![A-Za-z0-9_.+-])" + re.escape(term) + r"(?![A-Za-z0-9_+#-])"
+    return bool(re.search(pattern, text, flags))
+
+
+def _matches_ambiguous_skill(original_text: str, canonical: str, token_regex: str) -> bool:
+    """Match ambiguous capitalized words only inside a skills/list-style context."""
+    # Never match phrases like "R&D", "R & D", "excel at", "express ideas", "go to"
+    for match in re.finditer(token_regex, original_text):
+        start, end = match.start(), match.end()
+        before = original_text[max(0, start - 20):start]
+        after = original_text[end:min(len(original_text), end + 20)]
+
+        # Reject R&D / R & D
+        if canonical == "r" and re.match(r"\s*&\s*D\b", after, re.IGNORECASE):
+            continue
+        # Reject lowercase prose verbs/words explicitly (regex already requires capital letter)
+        # Reject sentence-starting prose like "Go to...", "Excel at...", "Express ideas..."
+        if re.match(r"\s+(to|at|in|on|for|with|by|the|a|an|my|our|your|ideas|interest|myself|yourself|above|beyond|semester|season)\b", after, re.IGNORECASE):
+            continue
+        # Accept when delimited by list punctuation or a skills header
+        has_before_delim = bool(re.search(r"(?:[,/|•;:]|\bSkills\s*:|\bTools\s*:|\bLanguages\s*:)\s*$", before, re.IGNORECASE))
+        has_after_delim = bool(re.match(r"^\s*(?:[,/|•;]|\n|$)", after))
+        if has_before_delim or (has_after_delim and re.search(r"\S", before)):
+            return True
+    return False
+
+
+def extract_skills(text: str) -> list[str]:
+    """Extract canonical technical skills accurately without common-word false positives."""
+    found: set[str] = set()
+    text_lower = text.lower()
+
+    # 1. Explicit unambiguous skills
     for skill in TECHNICAL_SKILLS:
-        # Use custom boundaries so symbols like c++, c#, node.js, ci/cd match accurately
-        pattern = r"(?<![A-Za-z0-9])" + re.escape(skill) + r"(?![A-Za-z0-9])"
-        if re.search(pattern, text_lower):
-            found.append(skill)
-    return found
+        if _has_exact_token(text_lower, skill):
+            # Guard: 'java' pattern already rejects 'javascript' and 'java-' / 'java_';
+            # double-check standalone word boundary.
+            found.add(skill)
+
+    # 2. Explicit unambiguous aliases (JS, Postgres, sklearn, golang, ms excel, etc.)
+    for alias, canonical in SKILL_ALIASES.items():
+        if _has_exact_token(text_lower, alias):
+            found.add(canonical)
+
+    # 3. Ambiguous skills only when capitalized in a list/technical context
+    for canonical, token_regex in AMBIGUOUS_LIST_SKILLS.items():
+        if canonical in found:
+            continue
+        if _matches_ambiguous_skill(text, canonical, token_regex):
+            found.add(canonical)
+
+    return sorted(found)
+
+
+def _normalize_heading_line(raw_line: str) -> str:
+    cleaned = raw_line.strip()
+    cleaned = re.sub(r"^[•*\-–—#=_\s]+", "", cleaned)
+    cleaned = re.sub(r"[:•*\-–—#=_\s]+$", "", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned)
+    return cleaned.strip()
+
+
+def detect_sections(resume_text: str, email_found: bool, phone_found: bool) -> dict[str, str]:
+    """Detect resume sections ONLY when they appear as standalone heading lines."""
+    detected: dict[str, str] = {
+        "Contact Information": "Present" if (email_found or phone_found) else "Missing",
+        "Skills": "Missing",
+        "Education": "Missing",
+        "Experience": "Missing",
+        "Projects": "Missing",
+        "Certifications": "Missing",
+    }
+
+    prose_reject = re.compile(
+        r"\b(i|we|my|our|have|had|has|no|not|without|never|lack|lacking|seeking|looking|strong|good)\b",
+        re.IGNORECASE,
+    )
+
+    for raw_line in resume_text.splitlines():
+        stripped = raw_line.strip()
+        if not stripped:
+            continue
+        # Reject full sentences ending in punctuation
+        if stripped[-1] in ".!?;":
+            continue
+
+        heading = _normalize_heading_line(stripped)
+        if not heading or len(heading) > 45:
+            continue
+        words = heading.split()
+        if len(words) > 5:
+            continue
+        if prose_reject.search(heading):
+            continue
+
+        heading_lower = heading.lower()
+        # Allow short combined headings like "Skills & Certifications"
+        candidates = [heading_lower]
+        if any(sep in heading_lower for sep in ("&", "/", "|")):
+            candidates.extend(
+                part.strip() for part in re.split(r"[&/|]", heading_lower) if part.strip()
+            )
+
+        # Also handle "Skills: Python, Java" inline header prefix
+        if ":" in stripped:
+            prefix = _normalize_heading_line(stripped.split(":", 1)[0]).lower()
+            if prefix and len(prefix.split()) <= 3:
+                candidates.append(prefix)
+
+        for section, valid_names in SECTION_HEADINGS.items():
+            if any(cand in valid_names for cand in candidates):
+                detected[section] = "Present"
+
+    return detected
+
+
+def detect_phone(resume_text: str) -> bool:
+    """Detect common Indian and international phone number formats (with spaces/dashes/parens)."""
+    # Match candidate phone strings containing optional +, digits, spaces, hyphens, dots, parentheses
+    candidate_pattern = re.compile(
+        r"(?<![A-Za-z0-9])(?:\+?\d{1,3}[\s.-]?)?(?:\(\d{2,5}\)[\s.-]?)?(?:\d[\s.-]?){6,14}\d(?![A-Za-z0-9])"
+    )
+    year_range = re.compile(r"^(?:19|20)\d{2}[\s.-]+(?:19|20)\d{2}$")
+
+    for match in candidate_pattern.finditer(resume_text):
+        raw = match.group(0).strip()
+        if year_range.match(raw):
+            continue
+        digits = re.sub(r"\D", "", raw)
+        # Valid phone numbers are typically 10 to 15 digits
+        if 10 <= len(digits) <= 15:
+            # Exclude strings made of a single repeated digit (e.g., 0000000000)
+            if len(set(digits)) > 2:
+                return True
+    return False
 
 
 def tokenize(text_lower: str) -> list[str]:
@@ -86,7 +316,6 @@ def compute_cosine_similarity(text_a: str, text_b: str) -> float:
     counts_b = Counter(tokens_b)
     vocab = set(counts_a) | set(counts_b)
 
-    # Lightweight IDF weighting across the 2-document pair + log TF
     dot = 0.0
     norm_a = 0.0
     norm_b = 0.0
@@ -116,7 +345,7 @@ SKILL_QUESTION_BANK = {
     "fastapi": "Why choose FastAPI over Flask or Django, and how does dependency injection work in FastAPI?",
     "django": "Explain Django's MVT architecture and how you optimize ORM queries.",
     "flask": "How do you structure a production Flask app with blueprints and error handling?",
-    "javascript": "Explain event loop, promises, and async/await in JavaScript.",
+    "javascript": "Explain the event loop, promises, and async/await in JavaScript.",
     "typescript": "How do TypeScript interfaces differ from types, and how do generics improve type safety?",
     "react": "How do React hooks (useState, useEffect, useMemo) work, and how do you prevent unnecessary re-renders?",
     "next.js": "When would you choose SSR vs. SSG vs. CSR in Next.js?",
@@ -153,6 +382,10 @@ SKILL_QUESTION_BANK = {
     "postman": "How do you organize API tests and environments in Postman?",
     "agile": "How do you break down stories, estimate effort, and handle changing requirements in Agile/Scrum?",
     "scrum": "Describe a challenge you faced during a sprint and how your team resolved it.",
+    "go": "Explain goroutines, channels, and how Go handles concurrency.",
+    "r": "How do you handle missing values and vectorize operations in R?",
+    "express": "How does middleware ordering and error handling work in Express.js?",
+    "excel": "How do you combine lookup functions and PivotTables to analyze a large dataset in Excel?",
 }
 
 
@@ -176,7 +409,6 @@ def extract_jd_headings(job_description: str) -> list[str]:
     found = []
     seen = set()
 
-    # 1. Explicit short heading lines ending with ":" or matching known JD headings
     for raw_line in job_description.splitlines():
         line = raw_line.strip(" \t-*•:#")
         if not line or len(line) > 55:
@@ -194,7 +426,6 @@ def extract_jd_headings(job_description: str) -> list[str]:
                     found.append(label)
                     break
 
-    # 2. Fallback scan if JD is a single paragraph
     if not found:
         jd_lower = job_description.lower()
         for key, label in known_headings:
@@ -215,7 +446,6 @@ def generate_interview_questions(
     """Generate structured 1-on-1 interview questions grouped by JD-related headings."""
     groups = []
 
-    # Group 1: Matched / Resume Core Skills
     core_skills = matched_skills if matched_skills else detected_skills
     if core_skills:
         core_questions = []
@@ -235,7 +465,6 @@ def generate_interview_questions(
             "questions": core_questions,
         })
 
-    # Group 2: Missing Skills / Skill Gap Check
     if missing_skills:
         gap_questions = []
         for skill in missing_skills[:4]:
@@ -253,7 +482,6 @@ def generate_interview_questions(
             "questions": gap_questions,
         })
 
-    # Group 3: JD Heading-Specific Questions
     if jd_headings:
         jd_questions = []
         for heading in jd_headings[:4]:
@@ -277,7 +505,6 @@ def generate_interview_questions(
             "questions": jd_questions,
         })
 
-    # Group 4: Projects & Experience Deep-Dive
     proj_questions = []
     if section_results.get("Projects") == "Present":
         proj_questions.append({
@@ -316,9 +543,9 @@ def generate_interview_questions(
 @app.get("/")
 def home():
     return {
-        "message": "Welcome to CareerPilot AI Service",
+        "message": "CareerPilot AI Service",
         "status": "running",
-        "version": "3.0.0",
+        "version": "3.1.0",
     }
 
 
@@ -332,6 +559,11 @@ def health_check():
 
 async def extract_text(file: UploadFile):
     filename = file.filename or ""
+    if "." not in filename:
+        raise HTTPException(
+            status_code=400,
+            detail="Only PDF and DOCX files are supported",
+        )
     extension = filename.lower().rsplit(".", 1)[-1]
 
     if extension not in ["pdf", "docx"]:
@@ -342,6 +574,12 @@ async def extract_text(file: UploadFile):
 
     file_bytes = await file.read()
 
+    if len(file_bytes) == 0:
+        raise HTTPException(
+            status_code=400,
+            detail="The uploaded file is empty",
+        )
+
     if len(file_bytes) > 10 * 1024 * 1024:
         raise HTTPException(
             status_code=400,
@@ -350,31 +588,45 @@ async def extract_text(file: UploadFile):
 
     try:
         if extension == "pdf":
+            if not file_bytes.startswith(b"%PDF"):
+                raise HTTPException(
+                    status_code=400,
+                    detail="File content does not appear to be a valid PDF",
+                )
             pdf = PdfReader(BytesIO(file_bytes))
             extracted_text = "\n".join(
                 page.extract_text() or "" for page in pdf.pages
             )
         else:
+            if not file_bytes.startswith(b"PK"):
+                raise HTTPException(
+                    status_code=400,
+                    detail="File content does not appear to be a valid DOCX",
+                )
             document = Document(BytesIO(file_bytes))
-            extracted_text = "\n".join(
-                paragraph.text for paragraph in document.paragraphs
-            )
+            parts = [p.text for p in document.paragraphs]
+            for table in document.tables:
+                for row in table.rows:
+                    parts.append(" | ".join(cell.text.strip() for cell in row.cells if cell.text.strip()))
+            extracted_text = "\n".join(parts)
+    except HTTPException:
+        raise
     except Exception:
         raise HTTPException(
             status_code=400,
-            detail="Unable to read the resume file",
+            detail="Unable to read the resume file. It may be corrupted or password-protected.",
         )
 
     if not extracted_text.strip():
         raise HTTPException(
             status_code=400,
-            detail="No readable text found in the resume",
+            detail="No readable text found in the resume. Scanned image-only PDFs are not supported.",
         )
 
     return filename, extension, extracted_text
 
 
-@app.post("/api/v1/resume/extract")
+@app.post("/api/v1/resume/extract", dependencies=[Depends(verify_api_key)])
 async def extract_resume(file: UploadFile = File(...)):
     filename, extension, extracted_text = await extract_text(file)
 
@@ -387,45 +639,32 @@ async def extract_resume(file: UploadFile = File(...)):
     }
 
 
-@app.post("/api/v1/resume/analyze")
+@app.post("/api/v1/resume/analyze", dependencies=[Depends(verify_api_key)])
 async def analyze_resume(
     file: UploadFile = File(...),
     job_description: str = Form(""),
 ):
+    if len(job_description or "") > 50000:
+        raise HTTPException(
+            status_code=400,
+            detail="Job description is too long (maximum 50,000 characters).",
+        )
+
     filename, extension, resume_text = await extract_text(file)
     text_lower = resume_text.lower()
 
     # 1. Detect contact information
     email_pattern = r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"
-    phone_pattern = r"(?<!\d)(?:\+?\d{1,3}[-.\s]?)?[6-9]\d{9}(?!\d)"
-
     email_found = bool(re.search(email_pattern, resume_text))
-    phone_found = bool(re.search(phone_pattern, resume_text))
+    phone_found = detect_phone(resume_text)
 
-    # 2. Detect resume sections
-    section_keywords = {
-        "Skills": ["skills", "technical skills", "core competencies"],
-        "Education": ["education", "academic background", "qualification"],
-        "Experience": ["experience", "internship", "work history"],
-        "Projects": ["projects", "project experience"],
-        "Certifications": ["certifications", "certificates"],
-    }
+    # 2. Detect resume sections (headings only)
+    section_results = detect_sections(resume_text, email_found, phone_found)
 
-    section_results = {
-        "Contact Information": "Present" if email_found or phone_found else "Missing"
-    }
+    # 3. Extract technical skills accurately (using original case for ambiguous words)
+    detected_skills = extract_skills(resume_text)
 
-    for section, keywords in section_keywords.items():
-        found = any(
-            re.search(r"\b" + re.escape(keyword) + r"\b", text_lower)
-            for keyword in keywords
-        )
-        section_results[section] = "Present" if found else "Missing"
-
-    # 3. Extract technical skills
-    detected_skills = extract_skills(text_lower)
-
-    # 4. Calculate standalone ATS/completeness score out of 100
+    # 4. Calculate standalone completeness score out of 100
     section_weights = {
         "Contact Information": 15,
         "Skills": 20,
@@ -449,11 +688,11 @@ async def analyze_resume(
     # 5. Generate base suggestions
     suggestions = []
     for section in missing_sections:
-        suggestions.append(f"Consider adding a {section} section.")
+        suggestions.append(f"Consider adding a {section} section heading.")
     if not email_found:
         suggestions.append("Add a valid email address to your contact information.")
     if not phone_found:
-        suggestions.append("Add a valid 10-digit phone number.")
+        suggestions.append("Add a valid phone number.")
     if len(detected_skills) < 5:
         suggestions.append("Add more relevant technical skills to your resume.")
 
@@ -470,6 +709,7 @@ async def analyze_resume(
         "missingSections": missing_sections,
         "suggestions": suggestions,
         "jobDescriptionProvided": False,
+        "scoreNote": "This score is a helpful guide based on detected sections, skills, and keyword overlap—not an employer's actual ATS score.",
     }
 
     # 6. Job Description Matching (if provided)
@@ -479,7 +719,7 @@ async def analyze_resume(
     jd_headings = []
     if jd_clean:
         jd_lower = jd_clean.lower()
-        jd_skills = extract_skills(jd_lower)
+        jd_skills = extract_skills(jd_clean)
         jd_headings = extract_jd_headings(jd_clean)
         resume_skill_set = set(detected_skills)
 
@@ -487,7 +727,6 @@ async def analyze_resume(
         missing_skills = [s for s in jd_skills if s not in resume_skill_set]
 
         raw_similarity = compute_cosine_similarity(text_lower, jd_lower)
-        # Rescale cosine similarity so realistic resume/JD pairs land in a meaningful 0-100 range
         keyword_match_score = round(min(100.0, raw_similarity * 160.0))
 
         if jd_skills:
@@ -516,18 +755,18 @@ async def analyze_resume(
             top_missing = ", ".join(missing_skills[:6])
             suggestions.insert(
                 0,
-                f"To improve your match for this job, add experience or projects demonstrating: {top_missing}.",
+                f"To improve your match for this job, add genuine experience or projects demonstrating: {top_missing}.",
             )
         elif jd_skills:
             suggestions.insert(
                 0,
-                "All technical skills from the job description were found in your resume!",
+                "All technical skills detected in the job description were found in your resume.",
             )
 
         if keyword_match_score < 45:
             suggestions.insert(
                 1 if len(suggestions) > 0 else 0,
-                "Mirror more key phrases and responsibilities from the job description in your summary and experience.",
+                "Mirror more key phrases and responsibilities from the job description in your summary and experience (only where accurate).",
             )
 
         response.update({
@@ -558,7 +797,7 @@ async def analyze_resume(
 
     if not suggestions:
         suggestions.append(
-            "Good work! Continue improving your resume with measurable achievements."
+            "Good work! Continue improving your resume with accurate, measurable outcomes where you have them."
         )
     response["suggestions"] = suggestions
 
@@ -566,7 +805,7 @@ async def analyze_resume(
 
 
 class CoachRequest(BaseModel):
-    question: str
+    question: str = Field(..., min_length=1, max_length=2000)
     detectedSkills: list[str] = []
     matchedSkills: list[str] = []
     missingSkills: list[str] = []
@@ -574,9 +813,10 @@ class CoachRequest(BaseModel):
     resumeScore: int = 0
     matchScore: int | None = None
     jobRole: str = ""
+    hasExperience: bool = False
 
 
-@app.post("/api/v1/coach/chat")
+@app.post("/api/v1/coach/chat", dependencies=[Depends(verify_api_key)])
 def career_coach_chat(req: CoachRequest):
     q = (req.question or "").strip().lower()
     skills = req.detectedSkills
@@ -585,7 +825,8 @@ def career_coach_chat(req: CoachRequest):
     missing_sections = req.missingSections
     score = req.resumeScore
     match_score = req.matchScore
-    role = req.jobRole.strip() or "your target role"
+    role_raw = req.jobRole.strip()
+    role_phrase = role_raw if role_raw else "your target role"
 
     if not q:
         raise HTTPException(status_code=400, detail="Please enter a question.")
@@ -594,66 +835,83 @@ def career_coach_chat(req: CoachRequest):
 
     if any(k in q for k in ["study", "plan", "roadmap", "learn", "2-week", "two week", "week"]):
         target = missing[:4] if missing else (skills[:3] if skills else ["core fundamentals", "projects", "SQL/APIs"])
-        tips.append(f"Week 1 — Foundations for {role}: Focus on {', '.join(t.title() for t in target[:2])}. Spend 60–90 minutes daily building small hands-on snippets instead of only watching videos.")
+        tips.append(f"Week 1 — Foundations for {role_phrase}: Focus on {', '.join(t.title() for t in target[:2])}. Spend 60–90 minutes daily building small hands-on snippets instead of only watching videos.")
         if len(target) > 2:
             tips.append(f"Week 2 — Practical Application: Build one mini-project combining {', '.join(t.title() for t in target[2:4])} with your existing strengths ({', '.join(s.title() for s in skills[:3]) or 'core stack'}).")
         else:
-            tips.append("Week 2 — Project & Mock Practice: Add a working mini-project to GitHub, deploy it, and write 2–3 measurable resume bullets about it.")
+            tips.append("Week 2 — Project & Mock Practice: Add a working mini-project to GitHub, deploy it, and write 2–3 accurate resume bullets about what you built.")
         tips.append("Final 2 Days: Update your resume keywords and practice explaining your architecture choices out loud in 2-minute answers.")
-        headline = f"Personalized 2-Week Plan for {role}"
+        headline = f"Basic 2-Week Plan for {role_phrase}"
 
     elif any(k in q for k in ["score", "improve", "ats", "match", "missing", "gap"]):
         if missing:
-            tips.append(f"Highest-impact gap: Add genuine experience or projects using {', '.join(s.title() for s in missing[:5])}. These directly raise your Skill Match (55% of your JD score).")
+            tips.append(f"Highest-impact gap: Only add skills you have actually used. Consider building a small project with {', '.join(s.title() for s in missing[:5])} so you can list them honestly.")
         if missing_sections:
-            tips.append(f"ATS completeness ({score}/100): Add these missing sections: {', '.join(missing_sections)}.")
+            tips.append(f"Completeness ({score}/100): Add these missing section headings if applicable: {', '.join(missing_sections)}.")
         if match_score is not None and match_score < 70:
-            tips.append("Mirror exact role phrases from the job description in your summary and top 3 project bullets (without keyword stuffing).")
+            tips.append("Mirror relevant phrases from the job description in your summary and top 3 project bullets where they accurately describe your work.")
         if not tips:
-            tips.append(f"Your resume looks strong ({score}/100). Quantify your bullet points with metrics (e.g., latency cut by 30%, 500+ users, 95% test coverage) to push it higher.")
+            tips.append(f"Your resume looks well-structured ({score}/100). Where true, add concrete outcomes (for example: time saved, users served, or test coverage).")
         headline = "How to Boost Your Score"
 
     elif any(k in q for k in ["project", "build", "portfolio", "github"]):
         combo = (missing[:2] + skills[:2])[:4]
         if combo:
-            tips.append(f"Build a focused portfolio project that combines {', '.join(s.title() for s in combo)} — it proves you can bridge both your strengths and the job's missing requirements.")
+            tips.append(f"Build a focused portfolio project that combines {', '.join(s.title() for s in combo)} — it demonstrates both your current strengths and the skills requested by the job.")
         else:
-            tips.append(f"Build an end-to-end {role} project with authentication, a real database, clean REST APIs, and automated tests.")
-        tips.append("Include in your README: architecture diagram, live demo link/screenshots, challenges solved, and setup steps in 3 commands.")
-        tips.append("Use a 3-part resume bullet: Action verb + Tech stack + Measurable result.")
+            tips.append(f"Build an end-to-end {role_phrase} project with authentication, a real database, clean REST APIs, and automated tests.")
+        tips.append("Include in your README: architecture diagram, live demo link or screenshots, challenges solved, and setup steps.")
+        tips.append("Use a 3-part resume bullet: Action verb + Tech stack + Honest result (leave a placeholder if you have not measured it yet).")
         headline = "Portfolio & Project Ideas"
 
     elif any(k in q for k in ["interview", "question", "prepare", "mock", "hr"]):
         if matched:
-            tips.append(f"Expect deep-dive questions on your matched strengths: {', '.join(s.title() for s in matched[:4])}. Prepare one real bug/decision story for each.")
+            tips.append(f"Expect deep-dive questions on your matched skills: {', '.join(s.title() for s in matched[:4])}. Prepare one real bug or design decision story for each.")
         if missing:
-            tips.append(f"Be ready for gap questions on: {', '.join(s.title() for s in missing[:3])}. Say honestly what you haven't used yet, connect it to a similar tool you know, and explain how you'd ramp up.")
+            tips.append(f"Be ready for gap questions on: {', '.join(s.title() for s in missing[:3])}. Be honest about what you have not used yet, connect it to a similar tool you know, and explain how you would learn it.")
         tips.append("Structure project answers with STAR: Situation → Task → Action → Result (keep answers under 2 minutes).")
-        headline = f"Interview Prep Strategy for {role}"
+        headline = f"Interview Prep Strategy for {role_phrase}"
 
     elif any(k in q for k in ["summary", "headline", "about", "rewrite", "bio", "linkedin"]):
-        top_skills = ", ".join(s.title() for s in (matched or skills)[:5]) or "full-stack development"
-        headline = "Tailored Resume Summary Draft"
-        tips.append(
-            f"Draft summary: \"Results-driven {role} candidate skilled in {top_skills}. "
-            f"Experienced in building reliable, scalable applications with a focus on clean architecture and measurable impact. "
-            f"Eager to contribute fast learning and strong problem-solving skills to a collaborative engineering team.\""
-        )
+        top_skills = ", ".join(s.title() for s in (matched or skills)[:5])
+        headline = "Draft Resume Summary (Edit Before Using)"
+        subject = f"{role_raw} candidate" if role_raw else "Candidate"
+        if top_skills:
+            if req.hasExperience:
+                draft = (
+                    f"Draft summary: \"{subject} with listed experience and skills in {top_skills}. "
+                    f"Focus on [add your main domain or project focus]. "
+                    f"Looking to contribute to [add target team/role] with [add a real result or strength].\""
+                )
+            else:
+                draft = (
+                    f"Draft summary: \"{subject} building skills in {top_skills}. "
+                    f"Working on hands-on projects involving [add project topic or goal]. "
+                    f"Eager to learn and contribute to a collaborative engineering team.\""
+                )
+        else:
+            draft = (
+                f"Draft summary: \"{subject} focused on [add your primary area or role]. "
+                f"Upload your resume first so this draft can reference only the skills actually listed on it.\""
+            )
+        tips.append(draft)
+        tips.append("Replace every [bracketed] placeholder with true details from your own resume. Never claim experience or numbers you cannot back up in an interview.")
         if missing:
-            tips.append(f"Once you build a small project with {', '.join(s.title() for s in missing[:2])}, add it to this summary to tighten the JD match.")
+            tips.append(f"If you gain hands-on experience with {', '.join(s.title() for s in missing[:2])}, add them honestly to your summary.")
 
     else:
-        headline = "CareerPilot Coach Advice"
+        headline = "Basic Advice"
         if skills:
-            tips.append(f"Based on your profile ({', '.join(s.title() for s in skills[:5])}), highlight concrete outcomes for your top 2 projects first.")
+            tips.append(f"Based on your detected skills ({', '.join(s.title() for s in skills[:5])}), highlight concrete work from your top 2 projects first.")
         if missing:
-            tips.append(f"For {role}, closing the gap on {', '.join(s.title() for s in missing[:4])} will have the biggest impact on both ATS and recruiter screening.")
+            tips.append(f"For {role_phrase}, learning {', '.join(s.title() for s in missing[:4])} would help close the gap with the job description.")
         if not skills and not missing:
-            tips.append("Upload a resume (and optionally paste a Job Description) so I can give you hyper-specific advice tied to your real skills and gaps.")
-        tips.append("Try asking for: a 2-week study plan, how to improve your match score, project ideas, interview prep, or a resume summary rewrite.")
+            tips.append("Upload a resume (and optionally paste a Job Description) so I can give advice tied to your actual skills and gaps.")
+        tips.append("Try asking for: a 2-week study plan, how to improve your match score, project ideas, interview prep, or a resume summary draft.")
 
     return {
         "headline": headline,
         "reply": "\n\n".join(f"• {t}" for t in tips),
         "tips": tips,
+        "source": "basic",
     }

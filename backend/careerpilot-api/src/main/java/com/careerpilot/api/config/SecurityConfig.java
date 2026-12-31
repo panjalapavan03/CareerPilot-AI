@@ -30,12 +30,13 @@ public class SecurityConfig {
     public CorsConfigurationSource corsConfigurationSource(
             @Value("${app.cors.allowed-origins:http://localhost:5173}") String allowedOrigins) {
         CorsConfiguration configuration = new CorsConfiguration();
-        configuration.setAllowedOriginPatterns(Arrays.stream(allowedOrigins.split(","))
+        List<String> origins = Arrays.stream(allowedOrigins.split(","))
                 .map(String::trim)
-                .filter(origin -> !origin.isEmpty())
-                .toList());
+                .filter(origin -> !origin.isEmpty() && !origin.equals("*"))
+                .toList();
+        configuration.setAllowedOrigins(origins);
         configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
-        configuration.setAllowedHeaders(List.of("*"));
+        configuration.setAllowedHeaders(List.of("Authorization", "Content-Type", "Accept"));
         configuration.setAllowCredentials(false);
         configuration.setMaxAge(3600L);
 
@@ -51,24 +52,20 @@ public class SecurityConfig {
         http
             .cors(Customizer.withDefaults())
             .csrf(csrf -> csrf.disable())
-
             .sessionManagement(session ->
                 session.sessionCreationPolicy(SessionCreationPolicy.STATELESS)
             )
-
-                // Public endpoints
-                .authorizeHttpRequests(auth -> auth
-                    .requestMatchers(
-                        "/api/v1/auth/register",
-                        "/api/v1/auth/login",
-                        "/api/v1/health",
-                        "/actuator/health"
-                    ).permitAll()
-                    .requestMatchers("/api/v1/recruiter/**").hasAuthority("ROLE_RECRUITER")
-                    .requestMatchers("/api/v1/candidate/**").hasAuthority("ROLE_CANDIDATE")
-                    .anyRequest().authenticated()
-)
-
+            .authorizeHttpRequests(auth -> auth
+                .requestMatchers(
+                    "/api/v1/auth/register",
+                    "/api/v1/auth/login",
+                    "/api/v1/health",
+                    "/actuator/health"
+                ).permitAll()
+                .requestMatchers("/api/v1/recruiter/**").hasAuthority("ROLE_RECRUITER")
+                .requestMatchers("/api/v1/candidate/**").hasAuthority("ROLE_CANDIDATE")
+                .anyRequest().authenticated()
+            )
             .addFilterBefore(
                 jwtAuthenticationFilter,
                 UsernamePasswordAuthenticationFilter.class

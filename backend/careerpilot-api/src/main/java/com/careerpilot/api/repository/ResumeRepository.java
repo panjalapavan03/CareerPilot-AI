@@ -1,4 +1,3 @@
-
 package com.careerpilot.api.repository;
 
 import java.util.List;
@@ -14,4 +13,5 @@ public interface ResumeRepository extends JpaRepository<Resume, Long> {
     List<Resume> findByUserOrderByUploadedAtDesc(User user);
     Optional<Resume> findByIdAndUser(Long id, User user);
     boolean existsByStoredFileName(String storedFileName);
+    void deleteByUser(User user);
 }

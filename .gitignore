@@ -46,3 +46,4 @@ build/
 # Local database backups
 *.sql
 *.dump
+!backend/careerpilot-api/src/main/resources/db/migration/*.sql

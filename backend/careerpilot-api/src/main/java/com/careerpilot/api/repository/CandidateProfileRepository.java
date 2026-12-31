@@ -1,4 +1,3 @@
-
 package com.careerpilot.api.repository;
 
 import java.util.Optional;
@@ -14,4 +13,6 @@ public interface CandidateProfileRepository
     Optional<CandidateProfile> findByUser(User user);
 
     boolean existsByUser(User user);
+
+    void deleteByUser(User user);
 }

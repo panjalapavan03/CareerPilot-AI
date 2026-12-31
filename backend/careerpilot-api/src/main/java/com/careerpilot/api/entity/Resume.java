@@ -1,4 +1,3 @@
-
 package com.careerpilot.api.entity;
 
 import java.time.LocalDateTime;
@@ -29,21 +28,26 @@ public class Resume {
     @JsonIgnore
     private User user;
 
-    @Column(nullable = false)
+    @Column(name = "original_file_name", nullable = false)
     private String originalFileName;
 
-    @Column(nullable = false, unique = true)
+    @Column(name = "stored_file_name", nullable = false, unique = true)
     private String storedFileName;
 
-    @Column(nullable = false)
+    @Column(name = "file_type", nullable = false, length = 50)
     private String fileType;
 
-    @Column(nullable = false)
+    @Column(name = "file_size", nullable = false)
     private Long fileSize;
 
-    @Column(nullable = false)
+    @Column(name = "file_path", length = 500)
     private String filePath;
 
+    @JsonIgnore
+    @Column(name = "file_data", columnDefinition = "BYTEA")
+    private byte[] fileData;
+
+    @Column(name = "uploaded_at")
     private LocalDateTime uploadedAt;
 
     public Resume() {}
@@ -82,6 +86,10 @@ public class Resume {
     public String getFilePath() { return filePath; }
 
     public void setFilePath(String filePath) { this.filePath = filePath; }
+
+    public byte[] getFileData() { return fileData; }
+
+    public void setFileData(byte[] fileData) { this.fileData = fileData; }
 
     public LocalDateTime getUploadedAt() { return uploadedAt; }
 }

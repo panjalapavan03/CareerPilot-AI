@@ -1,7 +1,5 @@
-
 package com.careerpilot.api.controller;
 
-import java.io.IOException;
 import java.util.List;
 import java.util.Map;
 
@@ -9,12 +7,19 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
 import com.careerpilot.api.entity.Resume;
-import com.careerpilot.api.service.ResumeService;
 import com.careerpilot.api.service.AiResumeAnalysisService;
+import com.careerpilot.api.service.ResumeService;
 
 @RestController
 @RequestMapping("/api/v1/candidate/resumes")
@@ -49,9 +54,7 @@ public class ResumeController {
     }
 
     @GetMapping
-    public ResponseEntity<?> getMyResumes(
-            Authentication authentication) {
-
+    public ResponseEntity<?> getMyResumes(Authentication authentication) {
         List<Map<String, Object>> resumes = resumeService
                 .getMyResumes(authentication.getName())
                 .stream()
@@ -60,7 +63,7 @@ public class ResumeController {
                         "fileName", resume.getOriginalFileName(),
                         "fileType", resume.getFileType(),
                         "fileSize", resume.getFileSize(),
-                        "uploadedAt", resume.getUploadedAt()
+                        "uploadedAt", resume.getUploadedAt() != null ? resume.getUploadedAt().toString() : ""
                 ))
                 .toList();
 
@@ -71,7 +74,7 @@ public class ResumeController {
     public ResponseEntity<?> analyzeResume(
             @PathVariable Long resumeId,
             @RequestBody(required = false) Map<String, String> body,
-            Authentication authentication) throws IOException {
+            Authentication authentication) {
 
         Resume resume = resumeService.getResumeByIdForUser(
                 resumeId,
@@ -82,11 +85,20 @@ public class ResumeController {
 
         Map<String, Object> analysis =
                 aiResumeAnalysisService.analyzeResume(
-                        resume.getFilePath(),
+                        resume.getFileData(),
                         resume.getOriginalFileName(),
                         jobDescription
                 );
 
         return ResponseEntity.ok(analysis);
+    }
+
+    @DeleteMapping("/{resumeId}")
+    public ResponseEntity<?> deleteResume(
+            @PathVariable Long resumeId,
+            Authentication authentication) {
+
+        resumeService.deleteResume(resumeId, authentication.getName());
+        return ResponseEntity.ok(Map.of("message", "Resume deleted successfully."));
     }
 }
